@@ -39,27 +39,46 @@
 
 ## 二、安装与运行
 
-### 环境要求
-- Windows 10 / 11（64 位）
-- Python 3.10 及以上（开发环境为 3.14）
-- 无需安装 Bio-Rad 软件即可分析；如需对照查看原始曲线，请自行安装 CFX Manager
+### 方式一：一键安装包（推荐）
 
-### 从源码运行
+在仓库的 [Releases](https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments/releases) 页面下载 `qPCR分析程序_安装包.exe`，双击后：
+
+1. 选择安装位置（默认 `%LOCALAPPDATA%\Programs\qPCR分析程序`，**无需管理员权限**）
+2. 勾选是否创建桌面快捷方式 / 开始菜单项 / 安装后运行
+3. 点「开始安装」，完成后即可从桌面或开始菜单启动
+
+卸载：`设置 → 应用 → 已安装的应用 → qPCR 分析程序 → 卸载`，或执行安装目录下的 `qPCR分析程序.exe --uninstall`。
+
+静默安装（适合机房批量部署）：
+
+```powershell
+.\qPCR分析程序_安装包.exe --silent --dir "D:\Apps\qPCR" --no-desktop --no-launch
+```
+
+### 方式二：直接运行 exe
+
+下载 `qPCR分析程序.exe` 后双击即可，免安装、可放在 U 盘。缺点是升级需手动替换文件。
+
+### 方式三：从源码运行
+
+环境要求：Windows 10 / 11（64 位）、Python 3.10 及以上（开发环境为 3.14）；无需安装 Bio-Rad 软件即可分析。
 
 ```bash
-git clone <仓库地址>
-cd <仓库目录>
+git clone https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments.git
+cd Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments
 python -m pip install -r requirements.txt
 python main.py
 ```
 
-### 打包为单文件 exe
+### 打包 exe / 安装包
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
+python -m pip install pyinstaller
+powershell -ExecutionPolicy Bypass -File .\build.ps1            # 主程序 → dist\qPCR分析程序.exe
+powershell -ExecutionPolicy Bypass -File .\installer\build_setup.ps1   # 安装包 → dist\qPCR分析程序_安装包.exe
 ```
 
-输出：`dist\qPCR分析程序.exe`（约 53 MB，onefile + windowed）。脚本会自动检测 `python`（或 `py`），并校验 matplotlib / numpy / Pillow / PyInstaller 是否齐全。
+`build.ps1` 会自动检测 `python`（或 `py`），并校验 matplotlib / numpy / Pillow / PyInstaller 是否齐全。
 
 ---
 
@@ -118,7 +137,11 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 │   ├── report.py           # HTML 实验报告与 Excel 导出
 │   ├── pdfout.py           # HTML → PDF（调用本机浏览器打印引擎）
 │   ├── xlsxout.py          # 轻量 xlsx 写出器（仅标准库）
+│   ├── uninstall.py        # 自带卸载（--uninstall）
 │   └── gui.py              # tkinter 图形界面
+├── installer/
+│   ├── setup_gui.py        # 安装向导（可选路径、快捷方式、注册卸载项）
+│   └── build_setup.ps1     # 打包安装包
 ├── icon.ico / icon.png     # 程序图标
 ├── make_icon.py            # 图标生成脚本
 ├── build.ps1               # PyInstaller 打包脚本
