@@ -41,7 +41,7 @@
 
 ### 方式一：一键安装包（推荐）
 
-在仓库的 [Releases](https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments/releases) 页面下载 `qPCR分析程序_安装包.exe`，双击后：
+在仓库的 [Releases](https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments/releases) 页面下载 **`qPCR_Analyzer_Setup_v1.0.0.exe`**（qPCR 分析程序安装包，约 64 MB），双击后：
 
 1. 选择安装位置（默认 `%LOCALAPPDATA%\Programs\qPCR分析程序`，**无需管理员权限**）
 2. 勾选是否创建桌面快捷方式 / 开始菜单项 / 安装后运行
@@ -52,7 +52,7 @@
 静默安装（适合机房批量部署）：
 
 ```powershell
-.\qPCR分析程序_安装包.exe --silent --dir "D:\Apps\qPCR" --no-desktop --no-launch
+.\qPCR_Analyzer_Setup_v1.0.0.exe --silent --dir "D:\Apps\qPCR" --no-desktop --no-launch
 ```
 
 ### 方式二：直接运行 exe
