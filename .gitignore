@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# 运行输出
+分析结果/
+*.log
+error.log
+
+# 实验数据（不入库）
+*.pcrd
+*.pcrdx
+*.xlsx
+*.xls
+*.csv
+*.html
+*.pdf
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
