@@ -16,7 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import charts as ch
 from .analysis import AnalysisResult, Settings, analyze, detect_reference_candidates
 from .dataset import Dataset, autoload, load_dataset
-from .report import build_report, export_excel
+from .report import build_report, export_excel, export_charts_excel
 
 # 闪退排查：把未捕获异常和原生崩溃信息写入日志
 LOG_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "qPCR分析程序")
@@ -409,6 +409,7 @@ class App(tk.Tk):
                    command=self.on_report).pack(side="left")
         ttk.Button(ops, text="生成 PDF 报告", command=self.on_report_pdf).pack(side="left", padx=(6, 0))
         ttk.Button(ops, text="导出 Excel", command=self.on_export).pack(side="left", padx=8)
+        ttk.Button(ops, text="导出图表 Excel", command=self.on_export_charts).pack(side="left")
         ttk.Button(ops, text="打开输出目录", command=self.on_open_outdir).pack(side="left")
 
         # 底部按钮先占位，分组表再填充剩余高度
@@ -1309,6 +1310,22 @@ class App(tk.Tk):
             export_excel(self.dataset, self.result, path)
         except Exception as exc:
             messagebox.showerror("导出失败", str(exc))
+            return
+        self.var_status.set(f"已导出：{path}")
+        if messagebox.askyesno("导出完成", f"已保存到：\n{path}\n\n是否打开所在文件夹？"):
+            os.startfile(out)
+
+    def on_export_charts(self):
+        if not self._check_ready():
+            return
+        out = self._out_dir()
+        import datetime
+        path = os.path.join(out, f"qPCR图表_{datetime.datetime.now():%Y%m%d-%H%M}.xlsx")
+        try:
+            ds, res = self.report_view()
+            export_charts_excel(ds, res, path, melt_wells=set(self.sel_wells))
+        except Exception as exc:
+            messagebox.showerror("导出失败", f"{exc}\n\n{traceback.format_exc()}")
             return
         self.var_status.set(f"已导出：{path}")
         if messagebox.askyesno("导出完成", f"已保存到：\n{path}\n\n是否打开所在文件夹？"):

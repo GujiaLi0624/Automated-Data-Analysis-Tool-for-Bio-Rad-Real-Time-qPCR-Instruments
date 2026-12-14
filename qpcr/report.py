@@ -9,7 +9,7 @@ import os
 
 from . import charts as ch
 from .analysis import mean, stdev
-from .xlsxout import write_xlsx
+from .xlsxout import (write_xlsx, XF_BOLD, XF_TITLE, XF_6DP, XF_PCT, XF_GENERAL)
 
 
 def _fmt(v, nd=3, dash="—"):
@@ -51,9 +51,14 @@ def build_report(dataset, result, out_dir: str, title: str = "",
         use_wells.update(row.wells)
     used_samples = set(result.sample_ref)
 
-    # ---- 按基因分别出图：每个基因一张扩增曲线 + 一张溶解曲线 ----
+    # ---- 按基因分别出图：每个基因 扩增曲线 + 溶解曲线 + 溶解峰(Melt Peak) ----
     gene_blocks = []
     gene_order = ([st.ref_gene] if st.ref_gene else []) + list(st.targets)
+
+    def _gene_img(png: bytes, alt: str) -> str:
+        return (f'<img alt="{alt}" src="{_b64(png)}">'
+                if png else f'<p class="note">无{alt}</p>')
+
     for gene in gene_order:
         gw = {w["well"] for w in dataset.wells
               if (w.get("target") or "").strip() == gene
@@ -66,21 +71,29 @@ def build_report(dataset, result, out_dir: str, title: str = "",
         melt_curves = {w: c for w, c in dataset.melt.items() if w in gw}
         amp_png = ch.amp_chart(amp_curves, labels, title=f"扩增曲线 · {gene}") if amp_curves else b""
         melt_png = ch.melt_curve_chart(melt_curves, labels, f"溶解曲线 · {gene}") if melt_curves else b""
-        if not amp_png and not melt_png:
+        peak_png = (ch.melt_peak_chart(melt_curves, labels,
+                                       title=f"溶解峰 (Melt Peak) · {gene}")
+                    if melt_curves else b"")
+        if not amp_png and not melt_png and not peak_png:
             continue
         if amp_png:
             ch.save_png(amp_png, os.path.join(images, f"扩增曲线_{gene}.png"))
         if melt_png:
             ch.save_png(melt_png, os.path.join(images, f"溶解曲线_{gene}.png"))
+        if peak_png:
+            ch.save_png(peak_png, os.path.join(images, f"溶解峰_{gene}.png"))
         tms = [dataset.melt_tm[w] for w in gw if w in (dataset.melt_tm or {})]
         tm_txt = (f"Tm {min(tms):.2f}–{max(tms):.2f} ℃（{len(tms)} 个孔）"
                   if tms else "无 Tm 数据")
+        cells = "".join(
+            f"<div>{_gene_img(png, alt)}</div>"
+            for png, alt in ((amp_png, "扩增曲线"),
+                             (melt_png, "溶解曲线"),
+                             (peak_png, "溶解峰 Melt Peak")))
         gene_blocks.append(
             f'<h3>{html.escape(gene)}</h3>'
-            f'<div class="grid2">'
-            f'<div>{"<img alt=\"扩增曲线\" src=\"" + _b64(amp_png) + "\">" if amp_png else "<p class=\"note\">无扩增曲线</p>"}</div>'
-            f'<div>{"<img alt=\"溶解曲线\" src=\"" + _b64(melt_png) + "\">" if melt_png else "<p class=\"note\">无溶解曲线</p>"}</div>'
-            f'</div><p class="note">{html.escape(tm_txt)}</p>')
+            f'<div class="grid3">{cells}</div>'
+            f'<p class="note">{html.escape(tm_txt)}</p>')
 
     # ---- 结果表 ----
     rows_html = []
@@ -228,6 +241,7 @@ def build_report(dataset, result, out_dir: str, title: str = "",
   .warn ul {{ margin:6px 0 0 18px; padding:0; }}
   .note {{ font-size:12px; color:#66707F; line-height:1.7; }}
   .grid2 {{ display:grid; grid-template-columns:1fr 1fr; gap:18px; }}
+  .grid3 {{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px; }}
   @media print {{ body {{ background:#fff; padding:0; }} .page {{ box-shadow:none; padding:0; }}
                   h2 {{ page-break-after:avoid; }} table,img {{ page-break-inside:avoid; }} }}
 </style></head><body><div class="page">
@@ -275,7 +289,7 @@ def build_report(dataset, result, out_dir: str, title: str = "",
 <p class="note">Cq 为同一（样本 × 基因）重复孔的均值；浅黄色行属于对照组；灰色汇总行为该组内样本统计值
 （组内 SD 为 2<sup>-ΔΔCt</sup> 的标准偏差，重复孔 Cq SD/CV 为该组内各样本的平均值）。</p>
 
-<h2>五、各基因的扩增曲线与溶解曲线</h2>
+<h2>五、各基因的扩增曲线、溶解曲线与溶解峰（Melt Peak）</h2>
 {''.join(gene_blocks) or '<p class="note">未载入 .pcrd 原始数据，无法绘制扩增/溶解曲线。</p>'}
 
 <h2>六、原始 Cq 结果表</h2>
@@ -371,5 +385,149 @@ def export_excel(dataset, result, path: str) -> str:
         {"name": "分组统计", "rows": summary, "widths": [14, 14, 8, 16, 12, 10, 16, 16]},
         {"name": "Cq与Tm", "rows": ct, "widths": [8, 14, 14, 12, 10, 10]},
         {"name": "运行信息", "rows": info, "widths": [26, 60]},
+    ])
+    return path
+
+
+# ---------------- 图表汇总 Excel（计算表 + 柱形图 + Melt Peak） ----------------
+
+_HEAD_CALC = ["Primer", "样品", "内参基因(CT)", "目的基因(ct)", "ΔCt", "ΔΔCt",
+              "2^-ΔΔCt", "2^-ΔΔCt平均值", "标准偏差", "CV值"]
+
+
+def _a1(row0: int, col0: int) -> str:
+    out = ""
+    c = col0 + 1
+    while c:
+        c, rem = divmod(c - 1, 26)
+        out = chr(65 + rem) + out
+    return f"{out}{row0 + 1}"
+
+
+def _mg(r1: int, c1: int, r2: int, c2: int) -> str:
+    return f"{_a1(r1, c1)}:{_a1(r2, c2)}"
+
+
+def _gene_wells(dataset, result, gene: str, melt_wells) -> set[str]:
+    """该基因在当前结果中涉及的孔位（受样本勾选 / melt_wells 过滤）。"""
+    used_samples = set(result.sample_ref)
+    gw = {w["well"] for w in dataset.wells
+          if (w.get("target") or "").strip() == gene
+          and ((w.get("sample") or "").strip() in used_samples or not used_samples)}
+    if melt_wells is not None:
+        gw &= set(melt_wells)
+    return gw
+
+
+def _well_labels(dataset) -> dict[str, str]:
+    labels = {}
+    for w in dataset.wells:
+        well = w.get("well")
+        t = (w.get("target") or "").strip()
+        s = (w.get("sample") or "").strip()
+        if well and t and s:
+            labels[well] = f"{s} ({well})"
+    return labels
+
+
+def export_charts_excel(dataset, result, path: str,
+                        melt_wells: set[str] | None = None) -> str:
+    """导出一个专注的 Excel：每个目的基因一块——
+    顶部为「详细计算过程」表（逐重复孔），其下左侧为 2^-ΔΔCt 柱形图、
+    右侧为 Melt Peak（溶解峰）曲线，布局参考用户模板。"""
+    st = result.settings
+    labels = _well_labels(dataset)
+
+    rows: list[list] = []
+    merges: list[str] = []
+    images: list[dict] = []
+    cur = 0  # 当前写入行（0 基）
+
+    ncol = len(_HEAD_CALC)
+
+    for gene in st.targets:
+        grows = [r for r in result.rep_rows if r.target == gene]
+        if not grows:
+            continue
+        base = result.control_dct.get(gene)
+        base_txt = f"{base:.3f}" if base is not None else "—"
+
+        # 分节标题行（合并整行）
+        rows.append([(f"{gene}（ΔΔCt 基准：{base_txt}）", XF_TITLE)] + [None] * (ncol - 1))
+        merges.append(_mg(cur, 0, cur, ncol - 1))
+        cur += 1
+
+        # 表头行
+        rows.append([(h, XF_BOLD) for h in _HEAD_CALC])
+        cur += 1
+
+        data_start = cur
+        grows_sorted = sorted(grows, key=lambda x: (x.group != st.control_group, x.sample))
+        for r in grows_sorted:
+            refs = r.ref_ct if r.ref_ct is not None else 0.0
+            cqs = r.cqs or [r.target_ct]
+            per_rel = []
+            block = []
+            for cq in cqs:
+                dct = cq - refs
+                ddct = dct - (base or 0.0)
+                rel = 2 ** (-ddct)
+                per_rel.append(rel)
+                block.append((cq, dct, ddct, rel))
+            m = mean(per_rel)
+            sd = stdev(per_rel)
+            cv = (sd / m * 100.0) if (sd is not None and m) else None
+            nrep = len(block)
+            sample_start = cur
+            for i, (cq, dct, ddct, rel) in enumerate(block):
+                row = [None] * ncol
+                if i == 0:
+                    # 仅在该样本首行写 Primer/样品/内参CT 及均值/SD/CV，其余行留空
+                    row[0] = (gene, XF_GENERAL)
+                    row[1] = (r.sample, XF_GENERAL)
+                    row[2] = (round(refs, 6), XF_6DP) if r.ref_ct is not None else ("—", XF_GENERAL)
+                    row[7] = (round(m, 6), XF_6DP) if m is not None else ""
+                    row[8] = (round(sd, 6), XF_6DP) if sd is not None else ""
+                    row[9] = (round(cv, 2), XF_PCT) if cv is not None else ""
+                row[3] = (round(cq, 6), XF_6DP)
+                row[4] = (round(dct, 6), XF_6DP)
+                row[5] = (round(ddct, 6), XF_6DP)
+                row[6] = (round(rel, 6), XF_6DP)
+                rows.append(row)
+                cur += 1
+            if nrep > 1:
+                # 样品 / 内参基因(CT) 纵向合并
+                merges.append(_mg(sample_start, 1, sample_start + nrep - 1, 1))
+                merges.append(_mg(sample_start, 2, sample_start + nrep - 1, 2))
+        # Primer 列在本基因全部数据行合并
+        if cur - data_start > 1:
+            merges.append(_mg(data_start, 0, cur - 1, 0))
+
+        # 下方两图：左柱形图、右 Melt Peak（空一行后开始）
+        chart_row = cur + 1
+        bar_png = ch.bar_chart(result, st.control_group, only_target=gene)
+        if bar_png:
+            images.append({"data": bar_png, "col": 0, "row": chart_row,
+                           "width": 400, "height": 300})
+        gw = _gene_wells(dataset, result, gene, melt_wells)
+        melt_curves = {w: c for w, c in dataset.melt.items() if w in gw}
+        peak_png = (ch.melt_peak_chart(melt_curves, labels, title=f"Melt Peak · {gene}")
+                    if melt_curves else b"")
+        if peak_png:
+            images.append({"data": peak_png, "col": 6, "row": chart_row,
+                           "width": 430, "height": 300})
+        cur = chart_row + 20  # 跳过图片所占行高，写下一个基因
+
+    if not rows:
+        rows = [[("无可导出的目的基因数据。", XF_TITLE)] + [None] * (ncol - 1)]
+        merges.append(_mg(0, 0, 0, ncol - 1))
+
+    write_xlsx(path, [
+        {"name": "计算与图表",
+         "rows": rows,
+         "widths": [14, 16, 14, 14, 10, 10, 12, 16, 12, 10],
+         "freeze": False,
+         "merges": merges,
+         "images": images},
     ])
     return path

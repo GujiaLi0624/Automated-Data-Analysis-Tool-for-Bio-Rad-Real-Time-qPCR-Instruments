@@ -12,5 +12,5 @@
     gui         —— tkinter 图形界面
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 __all__ = ["zipcrypto", "pcrd", "xlsxread", "cqtable", "dataset", "analysis", "charts", "report"]
