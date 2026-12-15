@@ -376,11 +376,36 @@ class App(tk.Tk):
         # 先不 pack：等底部按钮占好位置后再让分组表填充剩余空间
 
         tb = ttk.Frame(grp)
-        tb.pack(fill="x", pady=(0, 6))
+        tb.pack(fill="x", pady=(0, 4))
         ttk.Button(tb, text="选中→对照组", command=lambda: self.set_group_for_selected("对照组")).pack(side="left")
-        ttk.Button(tb, text="选中→实验组", command=lambda: self.set_group_for_selected("实验组")).pack(side="left", padx=6)
+        ttk.Button(tb, text="选中→实验组", command=lambda: self.set_group_for_selected("实验组")).pack(side="left", padx=4)
         ttk.Button(tb, text="选中→实验组2", command=lambda: self.set_group_for_selected("实验组2")).pack(side="left")
-        ttk.Button(tb, text="全部→实验组", command=lambda: self.set_group_for_selected("实验组", all_rows=True)).pack(side="left", padx=6)
+        ttk.Button(tb, text="全部→实验组", command=lambda: self.set_group_for_selected("实验组", all_rows=True)).pack(side="left", padx=4)
+
+        # 前缀搜索 + 按前缀自动分组
+        sb = ttk.Frame(grp)
+        sb.pack(fill="x", pady=(0, 4))
+        ttk.Label(sb, text="前缀").pack(side="left")
+        self.var_prefix = tk.StringVar()
+        self.ent_prefix = ttk.Entry(sb, textvariable=self.var_prefix, width=11)
+        self.ent_prefix.pack(side="left", padx=(3, 4))
+        self.ent_prefix.bind("<KeyRelease>", self.on_prefix_changed)
+        self.ent_prefix.bind("<Return>", lambda e: self.apply_prefix())
+        self.cmb_prefix_group = ttk.Combobox(sb, width=7, state="readonly",
+                                             values=["对照组", "实验组", "实验组2"])
+        self.cmb_prefix_group.set("实验组")
+        self.cmb_prefix_group.pack(side="left")
+        ttk.Button(sb, text="清空", width=5, command=self.clear_prefix).pack(side="left", padx=(4, 0))
+        self.lbl_grp_count = ttk.Label(sb, text="", foreground="#66707F")
+        self.lbl_grp_count.pack(side="right")
+
+        # 显示列批量勾选
+        ub = ttk.Frame(grp)
+        ub.pack(fill="x", pady=(0, 6))
+        ttk.Button(ub, text="全选", width=6, command=lambda: self.set_all_samples(True)).pack(side="left")
+        ttk.Button(ub, text="全不选", width=7, command=lambda: self.set_all_samples(False)).pack(side="left", padx=4)
+        self.var_auto_group = tk.BooleanVar(value=True)
+        ttk.Checkbutton(ub, text="输入即分组", variable=self.var_auto_group).pack(side="left", padx=(4, 0))
 
         # 报告包含哪些分组（可勾选 2~3 组，未勾选的不进报告）
         self.frm_report_groups = ttk.Frame(grp)
@@ -941,35 +966,136 @@ class App(tk.Tk):
 
     # ---------------- 分组编辑 ----------------
     def refresh_group_table(self):
-        self.tv_group.delete(*self.tv_group.get_children())
         ds = self.dataset
+        tv = self.tv_group
+        selected = set(tv.selection())
+        tv.delete(*tv.get_children())
         if not ds:
+            if hasattr(self, "lbl_grp_count"):
+                self.lbl_grp_count.configure(text="")
             return
         ctrl = self.cmb_ctrl.get()
+        ref_gene = self.cmb_ref.get()
+        # 单次遍历统计各样本的内参 Cq 与有效孔数，避免逐样本重复扫描全部孔
+        ref_sum: dict[str, float] = {}
+        ref_n: dict[str, int] = {}
+        n_wells: dict[str, int] = {}
+        for w in ds.wells:
+            if w.get("cq") is None:
+                continue
+            s = (w.get("sample") or "").strip()
+            n_wells[s] = n_wells.get(s, 0) + 1
+            if (w.get("target") or "").strip() == ref_gene:
+                ref_sum[s] = ref_sum.get(s, 0.0) + w["cq"]
+                ref_n[s] = ref_n.get(s, 0) + 1
+        prefix = self.var_prefix.get().strip().lower() if hasattr(self, "var_prefix") else ""
+        shown = 0
         for s in ds.samples:
+            if prefix and not s.lower().startswith(prefix):
+                continue
+            shown += 1
             g = self.sample_groups.get(s, "实验组")
-            ref_vals = [w["cq"] for w in ds.wells
-                        if (w.get("sample") or "").strip() == s
-                        and (w.get("target") or "").strip() == self.cmb_ref.get()
-                        and w.get("cq") is not None]
-            n = sum(1 for w in ds.wells
-                    if (w.get("sample") or "").strip() == s and w.get("cq") is not None)
-            ref_txt = f"{sum(ref_vals) / len(ref_vals):.2f}" if ref_vals else "—"
-            self.tv_group.insert("", "end", iid=s,
-                                 values=("☑" if self.sample_use.get(s, True) else "☐",
-                                         s, g, ref_txt, n),
-                                 tags=("ctrl",) if g == ctrl else ())
+            ref_txt = f"{ref_sum[s] / ref_n[s]:.2f}" if ref_n.get(s) else "—"
+            tv.insert("", "end", iid=s,
+                      values=("☑" if self.sample_use.get(s, True) else "☐",
+                              s, g, ref_txt, n_wells.get(s, 0)),
+                      tags=("ctrl",) if g == ctrl else ())
+        keep = [s for s in selected if tv.exists(s)]
+        if keep:
+            tv.selection_set(keep)
+        if hasattr(self, "lbl_grp_count"):
+            self.lbl_grp_count.configure(
+                text=f"{shown}/{len(ds.samples)}" if prefix else f"{len(ds.samples)} 个")
         self._sync_report_groups()
 
     def on_group_use_click(self, event):
-        """点「显示」列切换该样本是否参与柱形图/热图/报告。"""
-        row = self.tv_group.identify_row(event.y)
-        col = self.tv_group.identify_column(event.x)
-        if not row or col != "#1":
+        """点「显示」列切换该样本是否参与柱形图/热图/报告。
+
+        只更新当前行的单元格并合并图表刷新，避免整表重建造成的卡顿。"""
+        tv = self.tv_group
+        row = tv.identify_row(event.y)
+        if not row or tv.identify_column(event.x) != "#1":
             return
-        self.sample_use[row] = not self.sample_use.get(row, True)
+        on = not self.sample_use.get(row, True)
+        self.sample_use[row] = on
+        tv.set(row, "use", "☑" if on else "☐")
+        self._schedule_chart_refresh()
+        return "break"  # 不改变行选中状态，勾选更顺滑
+
+    def _schedule_chart_refresh(self, delay: int = 160):
+        """合并连续勾选操作，停顿后再统一重绘图表。"""
+        job = getattr(self, "_chart_job", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._chart_job = self.after(delay, self._do_chart_refresh)
+
+    def _do_chart_refresh(self):
+        self._chart_job = None
+        if self.result:
+            self.refresh_charts(quick=True)
+
+    def set_all_samples(self, on: bool):
+        """批量设置「显示」列；输入前缀时只作用于匹配的样本。"""
+        ds = self.dataset
+        if not ds:
+            return
+        prefix = self.var_prefix.get().strip().lower() if hasattr(self, "var_prefix") else ""
+        targets = ([s for s in ds.samples if s.lower().startswith(prefix)]
+                   if prefix else list(ds.samples))
+        for s in targets:
+            self.sample_use[s] = on
+            if self.tv_group.exists(s):
+                self.tv_group.set(s, "use", "☑" if on else "☐")
+        self._schedule_chart_refresh()
+
+    # ---------------- 前缀搜索 / 自动分组 ----------------
+    def _prefix_matched(self) -> list[str]:
+        ds = self.dataset
+        if not ds:
+            return []
+        p = self.var_prefix.get().strip().lower() if hasattr(self, "var_prefix") else ""
+        if not p:
+            return []
+        return [s for s in ds.samples if s.lower().startswith(p)]
+
+    def on_prefix_changed(self, event=None):
+        """输入停顿 350ms 后再过滤/分组，避免每敲一个键就重算。"""
+        job = getattr(self, "_prefix_job", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._prefix_job = self.after(350, self.apply_prefix)
+
+    def apply_prefix(self):
+        self._prefix_job = None
+        if not self.dataset:
+            return
+        matched = self._prefix_matched()
+        if not matched or not self.var_auto_group.get():
+            self.refresh_group_table()
+            return
+        group = self.cmb_prefix_group.get() or "实验组"
+        changed = False
+        for s in matched:
+            if self.sample_groups.get(s) != group:
+                self.sample_groups[s] = group
+                changed = True
+        groups = sorted(set(self.sample_groups.values()))
+        self.cmb_ctrl["values"] = groups
+        if self.cmb_ctrl.get() not in groups:
+            self.cmb_ctrl.set("对照组" if "对照组" in groups else (groups[0] if groups else ""))
         self.refresh_group_table()
-        self.refresh_charts()
+        if changed:
+            self.recompute(quick_charts=True)
+
+    def clear_prefix(self):
+        self.var_prefix.set("")
+        self.refresh_group_table()
 
     def hidden_samples(self) -> list[str]:
         """未勾选的样本（不参与柱形图/热图/报告）。"""
@@ -1046,7 +1172,7 @@ class App(tk.Tk):
             if self.cmb_ctrl.get() not in groups:
                 self.cmb_ctrl.set(groups[0] if groups else "")
             self.refresh_group_table()
-            self.recompute()
+            self.recompute(quick_charts=True)
 
         entry.bind("<Return>", commit)
         entry.bind("<FocusOut>", commit)
@@ -1063,7 +1189,7 @@ class App(tk.Tk):
         if self.cmb_ctrl.get() not in groups:
             self.cmb_ctrl.set("对照组" if "对照组" in groups else (groups[0] if groups else ""))
         self.refresh_group_table()
-        self.recompute()
+        self.recompute(quick_charts=True)
 
     def select_all_targets(self):
         self.lst_targets.selection_set(0, "end")
@@ -1087,7 +1213,7 @@ class App(tk.Tk):
             drop_outliers=bool(self.var_drop.get()),
         )
 
-    def recompute(self):
+    def recompute(self, quick_charts: bool = False):
         if not self.dataset:
             return
         st = self.collect_settings()
@@ -1102,7 +1228,7 @@ class App(tk.Tk):
         self.result = res
         try:
             self.render_result_table()
-            self.refresh_charts()
+            self.refresh_charts(quick=quick_charts)
             self.render_messages()
         except Exception:
             log_exception("界面刷新异常")
@@ -1166,7 +1292,7 @@ class App(tk.Tk):
         self.txt_msg.insert("1.0", "\n".join(lines))
 
     # ---------------- 图表 ----------------
-    def refresh_charts(self):
+    def refresh_charts(self, quick: bool = False):
         if not self.result or not self.dataset:
             return
         res = self.chart_result() or self.result
@@ -1182,7 +1308,8 @@ class App(tk.Tk):
             self._chart_png["heat"] = heat
             self._photo_cache.pop("heat", None)
             self._pending_charts.add("heat")
-        self.refresh_curve_charts()
+        if not quick:
+            self.refresh_curve_charts()
 
     def refresh_curve_charts(self):
         """三条曲线只跟随「样本」下拉框，与孔位勾选无关。"""

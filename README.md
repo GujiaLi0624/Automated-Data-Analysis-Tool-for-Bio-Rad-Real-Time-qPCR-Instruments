@@ -41,7 +41,7 @@
 
 ### 方式一：一键安装包（推荐）
 
-在仓库的 [Releases](https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments/releases) 页面下载 **`qPCR_Analyzer_Setup_v1.0.1.exe`**（qPCR 分析程序安装包，约 64 MB），双击后：
+在仓库的 [Releases](https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments/releases) 页面下载 **`qPCR_Analyzer_Setup_v1.0.2.exe`**（qPCR 分析程序安装包，约 64 MB），双击后：
 
 1. 选择安装位置（默认 `%LOCALAPPDATA%\Programs\qPCR分析程序`，**无需管理员权限**）
 2. 勾选是否创建桌面快捷方式 / 开始菜单项 / 安装后运行
@@ -52,7 +52,7 @@
 静默安装（适合机房批量部署）：
 
 ```powershell
-.\qPCR_Analyzer_Setup_v1.0.1.exe --silent --dir "D:\Apps\qPCR" --no-desktop --no-launch
+.\qPCR_Analyzer_Setup_v1.0.2.exe --silent --dir "D:\Apps\qPCR" --no-desktop --no-launch
 ```
 
 ### 方式二：直接运行 exe
@@ -171,5 +171,6 @@ powershell -ExecutionPolicy Bypass -File .\installer\build_setup.ps1   # 安装�
 
 ## 九、版本
 
+- v1.0.2 —— 样本分组体验优化：勾选即时响应（局部更新 + 图表刷新防抖），新增显示列全选/全不选，新增前缀搜索与按前缀自动分组
 - v1.0.1 —— 新增「导出图表 Excel」：每张表含 2^-ΔΔCt 柱形图、详细计算过程表与 Melt Peak 溶解峰曲线；实验报告新增 Melt Peak 曲线
 - v1.0.0 —— 首个公开版本：Cq/原始数据读取、相对表达量分析、曲线与孔板视图、实验报告（HTML/PDF/Excel）、exe 打包
