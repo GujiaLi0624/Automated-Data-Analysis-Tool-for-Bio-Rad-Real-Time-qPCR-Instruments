@@ -22,6 +22,7 @@ class Settings:
     control_group: str = ""
     control_sample: str = ""                               # 校准样本（ΔΔCt 基准）
     exclude_samples: set[str] = field(default_factory=set)
+    exclude_wells: set[str] = field(default_factory=set)    # 手动剔除的孔
     drop_outliers: bool = False
     outlier_threshold: float = 1.0
 
@@ -105,9 +106,10 @@ def stdev(values):
     return math.sqrt(var)
 
 
-def _pivot(wells, ref_gene, targets, exclude):
+def _pivot(wells, ref_gene, targets, exclude, exclude_wells=()):
     """按 (sample, target) 收集重复孔 Cq。"""
     by_sample_target: dict[tuple[str, str], list[tuple[str, float]]] = {}
+    skipped_wells: list[str] = []
     for w in wells:
         sample = (w.get("sample") or "").strip()
         target = (w.get("target") or "").strip()
@@ -121,8 +123,12 @@ def _pivot(wells, ref_gene, targets, exclude):
             continue
         if target != ref_gene and target not in targets:
             continue
-        by_sample_target.setdefault((sample, target), []).append((w.get("well", ""), float(cq)))
-    return by_sample_target
+        well = w.get("well", "")
+        if well and well in exclude_wells:
+            skipped_wells.append(f"{well}({sample}/{target})")
+            continue
+        by_sample_target.setdefault((sample, target), []).append((well, float(cq)))
+    return by_sample_target, skipped_wells
 
 
 def analyze(wells, settings: Settings) -> AnalysisResult:
@@ -131,7 +137,10 @@ def analyze(wells, settings: Settings) -> AnalysisResult:
         res.warnings.append("未选择内参基因。")
         return res
 
-    data = _pivot(wells, settings.ref_gene, settings.targets, settings.exclude_samples)
+    data, skipped = _pivot(wells, settings.ref_gene, settings.targets,
+                           settings.exclude_samples, settings.exclude_wells)
+    if skipped:
+        res.warnings.append("已手动剔除孔位：" + "、".join(skipped))
 
     # 离群重复孔识别：同一（样本, 基因）重复孔之间 Cq 差异过大
     for (sample, target), reps in list(data.items()):
@@ -143,6 +152,12 @@ def analyze(wells, settings: Settings) -> AnalysisResult:
         if not bad:
             continue
         detail = "、".join(f"{w}={cq:.2f}" for w, cq in bad)
+        # 仅当离群孔占少数时才自动剔除，否则无法判断哪个孔异常，交给人工处理
+        if len(bad) * 2 >= len(reps):
+            res.warnings.append(
+                f"疑似离群孔：{sample} / {target} → {detail}，偏离孔占多数，"
+                "无法自动判定，请用“手动剔除孔位…”选择要删除的孔。")
+            continue
         if settings.drop_outliers:
             data[(sample, target)] = [(w, cq) for w, cq in reps if abs(cq - med) <= settings.outlier_threshold]
             res.warnings.append(
@@ -151,7 +166,7 @@ def analyze(wells, settings: Settings) -> AnalysisResult:
         else:
             res.warnings.append(
                 f"疑似离群孔：{sample} / {target} → {detail}，与其他重复孔差异较大，"
-                "建议核对或勾选“剔除离群重复孔”。")
+                "建议核对或勾选“剔除离群重复孔”，或用“手动剔除孔位…”指定要删除的孔。")
 
     # 1) 每个 (样本, 基因) 的重复孔 Cq 均值
     agg: dict[tuple[str, str], tuple[float, list[str], list[float]]] = {}

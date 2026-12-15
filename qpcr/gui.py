@@ -109,10 +109,14 @@ def _splitter(parent, orient: str = "horizontal") -> tk.PanedWindow:
 class PlateCanvas(tk.Canvas):
     """独立的 96 孔板选择画布（用于孔位选择窗口）。"""
 
-    def __init__(self, master, app, cell: int = 56):
+    def __init__(self, master, app, cell: int = 56,
+                 set_attr: str = "sel_wells", accent: str = "#2E75B6", mark: str = ""):
         self.app = app
         self.cell = cell
         self.pad = 28
+        self.set_attr = set_attr
+        self.accent = accent
+        self.mark = mark
         super().__init__(master, width=self.pad + cell * 12 + 6,
                          height=self.pad + cell * 8 + 6,
                          background="#FFFFFF", highlightthickness=1,
@@ -143,6 +147,7 @@ class PlateCanvas(tk.Canvas):
             self.create_text(ox / 2, oy + cell * (ri + 0.5), text="ABCDEFGH"[ri],
                              font=("Microsoft YaHei UI", 9), fill="#66707F")
         melt_wells = set(ds.melt) if ds else set()
+        chosen = getattr(self.app, self.set_attr, set())
         content = {}
         if ds:
             for w in ds.wells:
@@ -160,7 +165,7 @@ class PlateCanvas(tk.Canvas):
             for ci in range(12):
                 well = f"{'ABCDEFGH'[ri]}{ci + 1:02d}"
                 x0, y0 = ox + cell * ci, oy + cell * ri
-                selected = well in self.app.sel_wells
+                selected = well in chosen
                 target, sample = content.get(well, ("", ""))
                 if target:
                     fill, ink = self.app._tint(target_colors[target], 0.78), "#1F2430"
@@ -173,8 +178,12 @@ class PlateCanvas(tk.Canvas):
                     ink = "#C2CAD6"
                 self.create_rectangle(
                     x0 + 1, y0 + 1, x0 + cell - 1, y0 + cell - 1, fill=fill,
-                    outline="#2E75B6" if selected else "#C9D3E0",
+                    outline=self.accent if selected else "#C9D3E0",
                     width=2 if selected else 1)
+                if selected and self.mark:
+                    self.create_text(x0 + cell - 9, y0 + 9, text=self.mark,
+                                     fill=self.accent,
+                                     font=("Microsoft YaHei UI", 10, "bold"))
                 cx = x0 + cell / 2
                 if target or sample:
                     if target:
@@ -192,7 +201,7 @@ class PlateCanvas(tk.Canvas):
         well = self._well_at(event.x, event.y)
         if not well:
             return
-        sel = self.app.sel_wells
+        sel = getattr(self.app, self.set_attr, set())
         if well in sel:
             sel.discard(well)
             self._drag = "remove"
@@ -207,7 +216,7 @@ class PlateCanvas(tk.Canvas):
         well = self._well_at(event.x, event.y)
         if not well:
             return
-        sel = self.app.sel_wells
+        sel = getattr(self.app, self.set_attr, set())
         changed = False
         if self._drag == "add" and well not in sel:
             sel.add(well)
@@ -237,6 +246,11 @@ class App(tk.Tk):
         self.dataset: Dataset | None = None
         self.result: AnalysisResult | None = None
         self.sample_groups: dict[str, str] = {}
+        self.exclude_wells: set[str] = set()
+        self._excl_win = None
+        self._excl_canvas = None
+        self._excl_lbl = None
+        self._excl_job = None
         self._img_refs = {}
         self._photo_cache: dict[str, tuple] = {}
         self._chart_png: dict[str, bytes] = {}
@@ -367,6 +381,13 @@ class App(tk.Tk):
         self.var_drop = tk.BooleanVar(value=False)
         ttk.Checkbutton(btnrow, text="剔除离群重复孔", variable=self.var_drop,
                         command=self.recompute).pack(side="left", padx=(10, 0))
+
+        exclrow = ttk.Frame(box)
+        exclrow.grid(row=7, column=0, columnspan=2, sticky="we", pady=(6, 0))
+        ttk.Button(exclrow, text="手动剔除孔位…",
+                   command=self.open_exclude_window).pack(side="left")
+        self.lbl_excl = ttk.Label(exclrow, text="已剔除 0 孔", foreground="#66707F")
+        self.lbl_excl.pack(side="left", padx=(8, 0))
 
         box.columnconfigure(0, weight=3)
         box.columnconfigure(1, weight=2)
@@ -688,6 +709,134 @@ class App(tk.Tk):
             self.sel_wells = wells
             self.after_well_change()
 
+    # ---------------- 手动剔除孔位窗口 ----------------
+    def open_exclude_window(self):
+        if not self.dataset:
+            messagebox.showinfo("提示", "请先载入数据。")
+            return
+        if self._excl_win is not None and self._excl_win.winfo_exists():
+            self._excl_win.deiconify()
+            self._excl_win.lift()
+            self._excl_win.focus_set()
+            return
+        win = tk.Toplevel(self)
+        self._excl_win = win
+        win.title("手动剔除孔位 · 96 孔板")
+        win.transient(self)
+        win.geometry("840x660")
+        win.minsize(720, 600)
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(1, weight=1)
+
+        bar = ttk.Frame(win, padding=(12, 10))
+        bar.grid(row=0, column=0, sticky="we")
+        self._excl_lbl = ttk.Label(bar, text="", font=FONT_BOLD, foreground="#B03A2E")
+        self._excl_lbl.pack(side="left")
+        ttk.Button(bar, text="清空", width=7,
+                   command=self.clear_exclude_wells).pack(side="left", padx=(14, 0))
+        ttk.Button(bar, text="标记疑似离群孔", width=14,
+                   command=self.mark_outlier_wells).pack(side="left", padx=6)
+        ttk.Button(bar, text="关闭", width=7,
+                   command=self.close_exclude_window).pack(side="right")
+
+        holder = ttk.Frame(win)
+        holder.grid(row=1, column=0, sticky="n", pady=(2, 0))
+        cell = 50
+        self._excl_canvas = PlateCanvas(holder, self, cell=cell,
+                                        set_attr="exclude_wells",
+                                        accent="#C0392B", mark="✕")
+        self._excl_canvas.pack()
+        ttk.Label(win, foreground="#66707F",
+                  text="单击或拖动选择要剔除的孔（红框 ✕）。被剔除的孔不参与 ΔCt 计算，\n"
+                       "也不进入柱形图与实验报告（曲线页仍显示原始数据）。").grid(
+            row=2, column=0, pady=(6, 12))
+        win.protocol("WM_DELETE_WINDOW", self.close_exclude_window)
+        self._sync_exclude_window()
+
+    def close_exclude_window(self):
+        if self._excl_win is not None:
+            try:
+                self._excl_win.destroy()
+            except Exception:
+                pass
+        self._excl_win = None
+        self._excl_canvas = None
+        self._excl_lbl = None
+
+    def _sync_exclude_window(self):
+        n = len(self.exclude_wells)
+        if hasattr(self, "lbl_excl"):
+            self.lbl_excl.configure(text=f"已剔除 {n} 孔")
+        if self._excl_lbl is not None:
+            try:
+                self._excl_lbl.configure(text=f"已剔除 {n} 孔")
+                if self._excl_canvas is not None:
+                    self._excl_canvas.redraw()
+            except Exception:
+                pass
+
+    def after_exclude_change(self):
+        self._sync_exclude_window()
+        self._schedule_exclude_recompute()
+
+    def _schedule_exclude_recompute(self, delay: int = 250):
+        """拖动选择时合并重算，松手停顿后再统一计算。"""
+        job = getattr(self, "_excl_job", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._excl_job = self.after(delay, self._do_exclude_recompute)
+
+    def _do_exclude_recompute(self):
+        self._excl_job = None
+        self._sync_exclude_window()
+        self.recompute(quick_charts=True)
+
+    def clear_exclude_wells(self):
+        self.exclude_wells.clear()
+        self.after_exclude_change()
+
+    def mark_outlier_wells(self, threshold: float = 1.0):
+        """把偏离中位数超过 threshold 个循环的少数重复孔加入剔除列表。"""
+        ds = self.dataset
+        if not ds:
+            return
+        hidden = set(self.hidden_samples())
+        buckets: dict[tuple[str, str], list[tuple[str, float]]] = {}
+        for w in ds.wells:
+            if w.get("cq") is None:
+                continue
+            s = (w.get("sample") or "").strip()
+            t = (w.get("target") or "").strip()
+            if not s or not t or s in hidden:
+                continue
+            buckets.setdefault((s, t), []).append((w["well"], float(w["cq"])))
+        added = 0
+        ambiguous = 0
+        for reps in buckets.values():
+            if len(reps) < 3:
+                # 只有 2 个重复孔时无法判断哪个异常，交由人工判断
+                if len(reps) == 2 and abs(reps[0][1] - reps[1][1]) > threshold:
+                    ambiguous += 1
+                continue
+            cqs = sorted(cq for _w, cq in reps)
+            med = (cqs[len(cqs) // 2] if len(cqs) % 2 else
+                   (cqs[len(cqs) // 2 - 1] + cqs[len(cqs) // 2]) / 2)
+            bad = [(w, cq) for w, cq in reps if abs(cq - med) > threshold]
+            if not bad or len(bad) * 2 >= len(reps):
+                continue
+            for well, _cq in bad:
+                if well not in self.exclude_wells:
+                    self.exclude_wells.add(well)
+                    added += 1
+        self.after_exclude_change()
+        msg = f"已标记 {added} 个疑似离群孔"
+        if ambiguous:
+            msg += f"；另有 {ambiguous} 组仅 2 个重复孔的差异较大，请在孔板上人工选择"
+        messagebox.showinfo("标记完成", msg)
+
     # ---------------- 孔板视图 ----------------
     @staticmethod
     def _tint(color: str, ratio: float = 0.72) -> str:
@@ -879,6 +1028,10 @@ class App(tk.Tk):
             self.sel_wells = set(ds.melt)
         self._update_sel_label()
         self._sync_well_window()
+
+        # 新的数据文件：清空手动剔除的孔
+        self.exclude_wells = set()
+        self._sync_exclude_window()
 
         if not any(w.get("cq") is not None for w in ds.wells):
             messagebox.showwarning(
@@ -1135,17 +1288,25 @@ class App(tk.Tk):
         checked = {g for g, v in self.report_group_vars.items() if v.get()}
         keep = {s for s, g in self.sample_groups.items()
                 if (not checked or g in checked) and self.sample_use.get(s, True)}
-        if keep == set(self.sample_groups):
+        excl = set(self.exclude_wells)
+        keep_all = keep == set(self.sample_groups)
+        if keep_all and not excl:
             return self.dataset, self.result
         st = self.collect_settings()
         st.exclude_samples = [s for s in self.sample_groups if s not in keep]
+        st.exclude_wells = excl
         if st.control_sample and st.control_sample not in keep:
             st.control_sample = ""
         res = analyze(self.dataset.wells, st)
         import copy
         ds = copy.copy(self.dataset)
         ds.wells = [w for w in self.dataset.wells
-                    if (w.get("sample") or "").strip() in keep]
+                    if w.get("well") not in excl
+                    and (keep_all or (w.get("sample") or "").strip() in keep)]
+        ds.amp = {w: c for w, c in self.dataset.amp.items() if w not in excl}
+        ds.melt = {w: c for w, c in self.dataset.melt.items() if w not in excl}
+        if self.dataset.melt_tm:
+            ds.melt_tm = {w: t for w, t in self.dataset.melt_tm.items() if w not in excl}
         return ds, res
 
     def on_group_double_click(self, event):
@@ -1210,6 +1371,7 @@ class App(tk.Tk):
             groups=dict(self.sample_groups),
             control_group=self.cmb_ctrl.get().strip(),
             control_sample=self.cmb_ctrl_sample.get().strip(),
+            exclude_wells=set(self.exclude_wells),
             drop_outliers=bool(self.var_drop.get()),
         )
 
