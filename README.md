@@ -41,7 +41,7 @@
 
 ### 方式一：一键安装包（推荐）
 
-在仓库的 [Releases](https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments/releases) 页面下载 **`qPCR_Analyzer_Setup_v1.0.3.exe`**（qPCR 分析程序安装包，约 64 MB），双击后：
+在仓库的 [Releases](https://github.com/GujiaLi0624/Automated-Data-Analysis-Tool-for-Bio-Rad-Real-Time-qPCR-Instruments/releases) 页面下载 **`qPCR_Analyzer_Setup_v1.0.4.exe`**（qPCR 分析程序安装包，约 64 MB），双击后：
 
 1. 选择安装位置（默认 `%LOCALAPPDATA%\Programs\qPCR分析程序`，**无需管理员权限**）
 2. 勾选是否创建桌面快捷方式 / 开始菜单项 / 安装后运行
@@ -52,7 +52,7 @@
 静默安装（适合机房批量部署）：
 
 ```powershell
-.\qPCR_Analyzer_Setup_v1.0.3.exe --silent --dir "D:\Apps\qPCR" --no-desktop --no-launch
+.\qPCR_Analyzer_Setup_v1.0.4.exe --silent --dir "D:\Apps\qPCR" --no-desktop --no-launch
 ```
 
 ### 方式二：直接运行 exe
@@ -171,6 +171,7 @@ powershell -ExecutionPolicy Bypass -File .\installer\build_setup.ps1   # 安装�
 
 ## 九、版本
 
+- v1.0.4 —— 修复切换内参基因后目的基因列表不更新的问题：原内参自动回到可选列表，并保留原有勾选
 - v1.0.3 —— 新增「手动剔除孔位」：在 96 孔板上点选/拖动剔除任意孔（红框 ✕），可一键标记疑似离群孔；修复自动剔除离群孔时可能删光全部重复孔的问题
 - v1.0.2 —— 样本分组体验优化：勾选即时响应（局部更新 + 图表刷新防抖），新增显示列全选/全不选，新增前缀搜索与按前缀自动分组
 - v1.0.1 —— 新增「导出图表 Excel」：每张表含 2^-ΔΔCt 柱形图、详细计算过程表与 Melt Peak 溶解峰曲线；实验报告新增 Melt Peak 曲线

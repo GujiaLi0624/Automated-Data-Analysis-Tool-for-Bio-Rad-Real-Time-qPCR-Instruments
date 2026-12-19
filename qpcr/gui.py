@@ -345,7 +345,7 @@ class App(tk.Tk):
         ttk.Label(box, text="内参基因（Reference）").grid(row=0, column=0, sticky="w")
         self.cmb_ref = ttk.Combobox(box, state="readonly", width=26)
         self.cmb_ref.grid(row=1, column=0, sticky="we", pady=(2, 8))
-        self.cmb_ref.bind("<<ComboboxSelected>>", lambda e: self.recompute())
+        self.cmb_ref.bind("<<ComboboxSelected>>", lambda e: self.on_ref_changed())
 
         ttk.Label(box, text="对照组（校准组）").grid(row=0, column=1, sticky="w", padx=(10, 0))
         self.cmb_ctrl = ttk.Combobox(box, state="readonly", width=18)
@@ -367,7 +367,7 @@ class App(tk.Tk):
         sb = ttk.Scrollbar(listwrap, orient="vertical", command=self.lst_targets.yview)
         sb.pack(side="left", fill="y")
         self.lst_targets.configure(yscrollcommand=sb.set)
-        self.lst_targets.bind("<<ListboxSelect>>", lambda e: self.recompute())
+        self.lst_targets.bind("<<ListboxSelect>>", self.on_targets_changed)
 
         btnrow = ttk.Frame(box)
         btnrow.grid(row=6, column=0, columnspan=2, sticky="we")
@@ -1048,16 +1048,9 @@ class App(tk.Tk):
         ref = genes[0] if genes else ""
         self.cmb_ref.set(ref)
 
-        # 目的基因列表（排除内参）
-        self.lst_targets.delete(0, "end")
-        for g in genes:
-            if g != ref:
-                self.lst_targets.insert("end", g)
-        self.select_all_targets()
-        if hasattr(self, "cmb_bar_gene"):
-            self.cmb_bar_gene["values"] = ["全部"] + [g for g in genes if g != ref]
-            first = [g for g in genes if g != ref]
-            self.cmb_bar_gene.set(first[0] if first else "全部")
+        # 目的基因列表（排除当前内参）
+        self._rebuild_target_list()
+        self.lst_targets.selection_set(0, "end")
 
         # 分组默认：出现在最多目的基因上的样本 → 对照组
         self.sample_groups = self._guess_groups(ds)
@@ -1359,6 +1352,51 @@ class App(tk.Tk):
     def clear_targets(self):
         self.lst_targets.selection_clear(0, "end")
         self.recompute()
+
+    # ---------------- 内参 / 目的基因联动 ----------------
+    def on_targets_changed(self, event=None):
+        if getattr(self, "_refreshing_targets", False):
+            return
+        self.recompute()
+
+    def on_ref_changed(self):
+        """切换内参基因：重建目的基因列表（原内参将回到可选列表）。"""
+        self._rebuild_target_list()
+        self.recompute()
+
+    def _rebuild_target_list(self):
+        ds = self.dataset
+        if not ds:
+            return
+        ref = self.cmb_ref.get().strip()
+        genes = [c[0] for c in detect_reference_candidates(ds.wells)] or list(ds.targets)
+        if ref and ref not in genes:
+            genes.insert(0, ref)
+        old = [self.lst_targets.get(i) for i in self.lst_targets.curselection()]
+        all_selected = bool(old) and len(old) == self.lst_targets.size()
+        new_targets = [g for g in genes if g != ref]
+
+        self._refreshing_targets = True
+        try:
+            self.lst_targets.delete(0, "end")
+            for g in new_targets:
+                self.lst_targets.insert("end", g)
+            if all_selected:
+                self.lst_targets.selection_set(0, "end")
+            else:
+                for i, g in enumerate(new_targets):
+                    if g in old:
+                        self.lst_targets.selection_set(i)
+            if hasattr(self, "cmb_bar_gene"):
+                cur = self.cmb_bar_gene.get()
+                values = ["全部"] + new_targets
+                self.cmb_bar_gene["values"] = values
+                if cur in values:
+                    self.cmb_bar_gene.set(cur)
+                else:
+                    self.cmb_bar_gene.set(new_targets[0] if new_targets else "全部")
+        finally:
+            self._refreshing_targets = False
 
     # ---------------- 计算 ----------------
     def collect_settings(self) -> Settings:
